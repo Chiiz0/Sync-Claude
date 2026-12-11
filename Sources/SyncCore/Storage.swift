@@ -62,22 +62,29 @@ func atomicData(_ data: Data, _ url: URL) throws {
 func atomicJSON(_ value: Any, _ url: URL) throws { try atomicData(jsonData(value), url) }
 
 func treeFiles(_ root: URL) throws -> [URL] {
+    try treeFiles(root, omitting: [])
+}
+private func treeFiles(_ root: URL, omitting: Set<String>) throws -> [URL] {
     try safePath(root)
     guard exists(root) else { return [] }
     let a = try fm.attributesOfItem(atPath: root.path)
     if a[.type] as? FileAttributeType == .typeRegular { return [root] }
     var result: [URL] = []
     for child in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+        if omitting.contains(child.path) { continue }
         try safePath(child)
         let type = try fm.attributesOfItem(atPath: child.path)[.type] as? FileAttributeType
-        if type == .typeDirectory { result += try treeFiles(child) }
+        if type == .typeDirectory { result += try treeFiles(child, omitting: omitting) }
         else if type == .typeRegular { result.append(child) }
         else { throw SyncError("无法安全复制特殊文件：\(child.lastPathComponent)") }
     }
     return result.sorted { $0.path < $1.path }
 }
 func digestTree(_ root: URL) throws -> String {
-    let files = try treeFiles(root)
+    try digestTree(root, omitting: [])
+}
+private func digestTree(_ root: URL, omitting: Set<String>) throws -> String {
+    let files = try treeFiles(root, omitting: omitting)
     var digest = SHA256()
     for file in files {
         digest.update(data: Data(file.path.dropFirst(root.path.count).utf8))
@@ -96,6 +103,55 @@ func privateCopy(_ source: URL, _ target: URL) throws {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
     }
     guard try digestTree(source) == digestTree(target) else { throw SyncError("备份校验不一致") }
+}
+
+// Only the live Electron Partitions directory is eligible. Old snapshots, recovery
+// copies and all other identity files still use the original, strict copy path.
+private func previewCachePaths(in source: URL) throws -> (omitted: Set<String>, parents: Set<String>) {
+    try safePath(source)
+    var omitted = Set<String>()
+    var split = Set([source.path])
+    for partition in try fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) {
+        let name = partition.lastPathComponent
+        guard name == "cowork-file-preview" || name.hasPrefix("launch-preview-") else { continue }
+        try safePath(partition)
+        guard try fm.attributesOfItem(atPath: partition.path)[.type] as? FileAttributeType == .typeDirectory else { continue }
+        for cache in ["Cache", "Code Cache"] {
+            let alias = partition.appendingPathComponent(cache)
+            // readlink reads the link itself. An absent or ordinary cache keeps
+            // legacy behavior. A different or dangling link must still fail.
+            guard let link = try? fm.destinationOfSymbolicLink(atPath: alias.path),
+                  link == cache + ".noindex" else { continue }
+            let sibling = partition.appendingPathComponent(cache + ".noindex")
+            try safePath(sibling)
+            guard try fm.attributesOfItem(atPath: sibling.path)[.type] as? FileAttributeType == .typeDirectory else {
+                throw SyncError("预览缓存链接目标不是普通目录，已停止备份。")
+            }
+            omitted.formUnion([alias.path, sibling.path])
+            split.insert(partition.path)
+        }
+    }
+    return (omitted, split)
+}
+
+func copyLivePartitions(_ source: URL, to target: URL) throws {
+    let (omitted, split) = try previewCachePaths(in: source)
+    if omitted.isEmpty { return try privateCopy(source, target) }
+
+    func copyRetained(_ src: URL, _ dst: URL) throws {
+        if omitted.contains(src.path) { return }
+        guard split.contains(src.path) else { return try privateCopy(src, dst) }
+        try safePath(src)
+        try privateDir(dst)
+        for child in try fm.contentsOfDirectory(at: src, includingPropertiesForKeys: nil) {
+            try copyRetained(child, dst.appendingPathComponent(child.lastPathComponent))
+        }
+    }
+    try safePath(target)
+    guard !exists(target) else { throw SyncError("备份目标已存在，已停止复制。") }
+    try copyRetained(source, target)
+    guard try previewCachePaths(in: source).omitted == omitted,
+          try digestTree(source, omitting: omitted) == digestTree(target) else { throw SyncError("备份校验不一致") }
 }
 
 struct Undo: Codable {
@@ -143,7 +199,11 @@ final class Transaction {
         var undo = Undo(destination: target.path)
         if exists(target) {
             let copy = folder.appendingPathComponent("\(index)-before")
-            try privateCopy(target, copy)
+            if target.standardizedFileURL.path == root.deletingLastPathComponent().appendingPathComponent("Claude/Partitions").standardizedFileURL.path {
+                try copyLivePartitions(target, to: copy)
+            } else {
+                try privateCopy(target, copy)
+            }
             undo.backup = copy.path; undo.digest = try digestTree(copy)
         }
         let stage = target.deletingLastPathComponent().appendingPathComponent(".sync-stage-\(UUID().uuidString)")

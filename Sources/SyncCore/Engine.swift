@@ -198,7 +198,12 @@ public final class Engine {
         var files: [String: String] = [:]
         for name in Self.identityFiles {
             let source = first.appendingPathComponent(name)
-            if exists(source) { let copy = folder.appendingPathComponent(name); try privateCopy(source, copy); files[name] = try digestTree(copy) }
+            if exists(source) {
+                let copy = folder.appendingPathComponent(name)
+                if name == "Partitions" { try copyLivePartitions(source, to: copy) }
+                else { try privateCopy(source, copy) }
+                files[name] = try digestTree(copy)
+            }
         }
         // Validate the recorded account independently from the registry before every restoration.
         try atomicJSON(["account": account, "files": files], folder.appendingPathComponent("manifest.json"))
