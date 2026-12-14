@@ -9,7 +9,7 @@ if [[ "$ID" != ubuntu || "$VERSION_ID" != 24.04 ]] || ! command -v swift >/dev/n
         -v "$PWD:/src" -w /src swift:6.1 bash scripts/build-deb.sh
 fi
 
-version=0.1.12-1
+version=0.1.13-1
 arch=$(dpkg --print-architecture)
 swift build -c release --static-swift-stdlib --force-resolved-versions -j "${SWIFT_JOBS:-4}"
 bin=$(swift build -c release --show-bin-path)

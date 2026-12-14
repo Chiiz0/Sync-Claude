@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13 — 2026-12-14
+
+- 修复 macOS 上 Claude Desktop 将预览缓存改为符号链接后，保存账号或切换账号失败的问题。备份时只跳过已识别的预览缓存链接和可重建的缓存内容，继续校验其余分区数据。已有账号快照和会话无需迁移。感谢 @AAAxianyu 提交 [PR #7](https://github.com/Chiiz0/Sync-Claude/pull/7)。
+
 ## 0.1.12 — 2026-12-02
 
 - macOS（Apple Silicon）改用 DMG 安装包。打开磁盘映像，将 Sync Claude 拖到「应用程序」即可安装或替换旧版。

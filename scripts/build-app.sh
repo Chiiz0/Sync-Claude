@@ -3,7 +3,7 @@ set -euo pipefail
 cd "${0:A:h:h}"
 swift build -c release
 bin_dir="$(swift build -c release --show-bin-path)"
-build_number="${SYNC_CLAUDE_BUILD:-14}"
+build_number="${SYNC_CLAUDE_BUILD:-15}"
 [[ "$build_number" == <-> ]] || { print -u2 'SYNC_CLAUDE_BUILD must be numeric'; exit 1; }
 dist_dir="${SYNC_CLAUDE_DIST_DIR:-$PWD/dist}"
 app="$dist_dir/Sync Claude.app"
@@ -26,7 +26,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>CFBundleDisplayName</key><string>Sync Claude</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>0.1.12</string>
+<key>CFBundleShortVersionString</key><string>0.1.13</string>
 <key>CFBundleVersion</key><string>$build_number</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
