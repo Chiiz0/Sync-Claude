@@ -75,6 +75,78 @@ extension CoreTests {
         XCTAssertEqual(try tasks(second).count, 1)
         XCTAssertEqual(try tasks(second)[0]["enabled"] as? Bool, false)
     }
+    func testSwitchWithClaudeCreatedTaskKeepsPromptTrustInEachWorkspace() throws {
+        let first = try owner("Claude", a), second = try owner("Claude", b)
+        try selectOfficial(b); _ = try engine.saveAccount(name: "B")
+        let bid = try XCTUnwrap(engine.accounts().first?["id"] as? String)
+        try selectOfficial(a); _ = try engine.saveAccount(name: "A")
+        let aid = try XCTUnwrap(engine.accounts().first { $0["account"] as? String == a }?["id"] as? String)
+
+        _ = try fixture(first)
+        let original = try taskFixture(first, changes: [
+            "madeByClaude": true, "notifySessionId": "local_" + sid, "permissionModeCarried": true,
+            "promptWrittenBy": ["unknown"], "promptFileHash": "first-workspace-hash"
+        ])
+        let prompt = URL(fileURLWithPath: original["filePath"] as! String)
+        let before = try Data(contentsOf: prompt)
+        _ = try engine.switchProfile(id: bid)
+        XCTAssertEqual(try engine.accountID(), b)
+        let imported = try XCTUnwrap(tasks(second).first)
+        XCTAssertEqual(imported["madeByClaude"] as? Bool, true)
+        XCTAssertEqual(imported["notifySessionId"] as? String, "local_" + sid)
+        XCTAssertEqual(imported["permissionMode"] as? String, "default")
+        XCTAssertNil(imported["permissionModeCarried"])
+        XCTAssertNil(imported["approvedPermissions"])
+        XCTAssertNil(imported["promptWrittenBy"])
+        XCTAssertNil(imported["promptFileHash"])
+
+        try editTask(second) {
+            $0["promptWrittenBy"] = [self.sid]; $0["promptFileHash"] = "second-workspace-hash"
+            $0["deleteApprovalEpoch"] = self.gateway; $0["userSelectedProjectUuids"] = [self.org]
+            $0["enabled"] = false; $0["changedByClaudeAt"] = 2000; $0["pausedByClaudeAt"] = 2000
+            $0["effort"] = "high"
+        }
+        _ = try engine.switchProfile(id: aid)
+        XCTAssertEqual(try engine.accountID(), a)
+        let updated = try XCTUnwrap(tasks(first).first)
+        XCTAssertEqual(updated["promptWrittenBy"] as? [String], ["unknown"])
+        XCTAssertEqual(updated["promptFileHash"] as? String, "first-workspace-hash")
+        XCTAssertEqual(updated["permissionModeCarried"] as? Bool, true)
+        XCTAssertNil(updated["deleteApprovalEpoch"])
+        XCTAssertNil(updated["userSelectedProjectUuids"])
+        XCTAssertEqual(updated["enabled"] as? Bool, false)
+        XCTAssertEqual(updated["changedByClaudeAt"] as? Int, 2000)
+        XCTAssertEqual(updated["pausedByClaudeAt"] as? Int, 2000)
+        XCTAssertEqual(updated["effort"] as? String, "high")
+        _ = try engine.switchProfile(id: bid)
+        _ = try engine.sync()
+        XCTAssertEqual(try tasks(second).count, 1)
+        let retained = try XCTUnwrap(tasks(second).first)
+        XCTAssertEqual(retained["promptWrittenBy"] as? [String], [sid])
+        XCTAssertEqual(retained["promptFileHash"] as? String, "second-workspace-hash")
+        XCTAssertEqual(retained["deleteApprovalEpoch"] as? String, gateway)
+        XCTAssertEqual(retained["userSelectedProjectUuids"] as? [String], [org])
+        XCTAssertEqual(try Data(contentsOf: prompt), before)
+        XCTAssertFalse(exists(engine.state.appendingPathComponent("pending.json")))
+    }
+    func testMalformedClaudeTaskMetadataIsRejected() throws {
+        let source = try owner("Claude", a)
+        _ = try taskFixture(source)
+        let task = try XCTUnwrap(tasks(source).first)
+        try LocalSchedule.validate(task, home: root)
+        let invalid: [String: Any] = [
+            "madeByClaude": 1, "promptWrittenBy": ["unknown", 42] as [Any], "promptFileHash": false,
+            "changedByClaudeAt": true, "pausedByClaudeAt": "yesterday", "effort": 1,
+            "deleteApprovalEpoch": 1, "userSelectedProjectUuids": "invalid"
+        ]
+        for (key, value) in invalid {
+            var malformed = task
+            malformed[key] = value
+            XCTAssertThrowsError(try LocalSchedule.validate(malformed, home: root)) { error in
+                XCTAssertTrue(error.localizedDescription.contains(key), "\(key): \(error.localizedDescription)")
+            }
+        }
+    }
     func testConcurrentTaskEditsRollbackAllSessionAndTaskWrites() throws {
         let source = try owner("Claude", a), target = try owner("Claude", b)
         try selectOfficial(b); _ = try taskFixture(source); _ = try engine.sync()

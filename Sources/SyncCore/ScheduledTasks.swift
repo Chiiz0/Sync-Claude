@@ -11,9 +11,19 @@ struct TaskManifest {
 // Native task IDs and prompt files are shared on this Mac. Keep IDs stable so run history,
 // jitter and notification references retain their meaning across account changes.
 enum LocalSchedule {
-    static let definitionKeys: Set<String> = ["id", "displayName", "cronExpression", "fireAt", "enabled", "filePath", "model", "createdAt", "cwd", "useWorktree", "sourceBranch", "disableJitter", "notifySessionId", "dispatchSubscribed"]
+    static let definitionKeys: Set<String> = [
+        "id", "displayName", "cronExpression", "fireAt", "enabled", "filePath", "model", "effort", "createdAt", "cwd",
+        "useWorktree", "sourceBranch", "disableJitter", "notifySessionId", "dispatchSubscribed",
+        "madeByClaude", "changedByClaudeAt", "pausedByClaudeAt"
+    ]
     static let runtimeKeys: Set<String> = ["lastRunAt", "lastScheduledFor", "missedRunScanFloor"]
-    static let localKeys: Set<String> = ["permissionMode", "permissionModeCarried", "approvedPermissions", "chromePermissionMode", "chromeAllowedDomains", "observedToolUse", "userSelectedFolders", "userSelectedFiles"]
+    // Desktop uses the writer list and salted hash together to assess prompt provenance.
+    // Keep the pair with the workspace that recorded it, outside shared edit fingerprints.
+    static let localKeys: Set<String> = [
+        "permissionMode", "permissionModeCarried", "approvedPermissions", "chromePermissionMode", "chromeAllowedDomains",
+        "observedToolUse", "userSelectedFolders", "userSelectedFiles", "userSelectedProjectUuids", "deleteApprovalEpoch",
+        "promptWrittenBy", "promptFileHash"
+    ]
     static let envelopeKeys: Set<String> = ["scheduledTasks", "recordedSkips", "recordedPlaceSkips", "runRetries", "sundayAliasBoundaryStamped", "dayFieldsOrBoundaryStamped"]
     static func validID(_ id: String) -> Bool {
         id.range(of: "^[a-z0-9][a-z0-9_-]{0,119}$", options: .regularExpression) != nil
@@ -59,11 +69,19 @@ enum LocalSchedule {
               let path = task["filePath"] as? String, let cwd = task["cwd"] as? String, cwd.hasPrefix("/") else { throw fail("格式不兼容") }
         let unknown = Set(task.keys).subtracting(definitionKeys.union(runtimeKeys).union(localKeys))
         guard unknown.isEmpty else { throw fail("含尚不支持的字段：\(unknown.sorted().joined(separator: "、"))") }
-        for key in ["displayName", "model", "sourceBranch", "notifySessionId", "cronExpression"] {
+        for key in ["displayName", "model", "effort", "sourceBranch", "notifySessionId", "cronExpression", "promptFileHash", "deleteApprovalEpoch"] {
             if let value = task[key], !(value is String) { throw fail("的 \(key) 格式无效") }
         }
-        for key in ["useWorktree", "disableJitter", "dispatchSubscribed"] {
+        for key in ["promptWrittenBy", "userSelectedProjectUuids"] {
+            if let value = task[key], !(value is [String]) { throw fail("的 \(key) 格式无效") }
+        }
+        for key in ["useWorktree", "disableJitter", "dispatchSubscribed", "madeByClaude"] {
             if let value = task[key], !bool(value) { throw fail("的 \(key) 格式无效") }
+        }
+        for key in ["changedByClaudeAt", "pausedByClaudeAt"] {
+            if let value = task[key] {
+                guard !bool(value), let timestamp = value as? Double, timestamp.isFinite else { throw fail("的 \(key) 格式无效") }
+            }
         }
         if let cron = task["cronExpression"] as? String {
             guard cron.split(whereSeparator: { $0.isWhitespace }).count == 5,
